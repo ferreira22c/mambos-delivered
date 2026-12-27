@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-AO">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mambos Delivered — Os teus mambos, entregues já</title>
+  <meta name="description" content="Mambos Delivered: comida, supermercado, farmácia e muito mais, entregue em Luanda com pagamento por Multicaixa Express, cartão ou carteira.">
+  <meta name="theme-color" content="#f9b233">
+  <meta property="og:title" content="Mambos Delivered">
+  <meta property="og:description" content="Os teus mambos, entregues já em Luanda.">
+  <meta property="og:type" content="website">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button class="brand" id="brandBtn" type="button" aria-label="Mambos Delivered — início">
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <span class="brand-text">Mambos<strong>Delivered</strong></span>
+      </button>
+
+      <div class="address-wrap">
+        <button class="address-btn" id="addressBtn" type="button" title="Alterar morada">
+          <span class="pin" aria-hidden="true">📍</span>
+          <span class="address-label">
+            <small>Entregar em</small>
+            <b id="currentAddress">Luanda, Angola</b>
+          </span>
+          <span class="chev" aria-hidden="true">▾</span>
+        </button>
+        <div class="autocomplete" id="addressSuggestions" hidden></div>
+      </div>
+
+      <label class="search-box">
+        <span aria-hidden="true">🔎</span>
+        <input id="searchInput" type="search" placeholder="Procurar lojas ou produtos..." autocomplete="off">
+      </label>
+
+      <div class="top-actions">
+        <button class="ghost-btn" id="aiBtn" type="button" title="Sugestão inteligente">✨ Pedir com IA</button>
+        <button class="cart-btn" id="cartBtn" type="button" aria-label="Abrir carrinho">
+          🛒 <span class="cart-count" id="cartCount">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="pill">🛵 Entregas 24h em Luanda</span>
+        <h1>Os teus <em>mambos</em>, entregues já.</h1>
+        <p>Comida, supermercado, farmácia e tudo o que precisas — do teu bairro à tua porta, com pagamento simples em Kz.</p>
+        <div class="hero-cta">
+          <button class="primary-btn" id="exploreBtn" type="button">Explorar lojas ↓</button>
+          <button class="light-btn" id="heroAddressBtn" type="button">📍 Definir morada</button>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="scooter-card">
+          <div class="scooter-emoji">🛵</div>
+          <div class="scooter-lines"><i></i><i></i><i></i></div>
+          <span class="scooter-badge">Mambos a caminho</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="catalog">
+      <div class="section-head">
+        <h2>Categorias</h2>
+        <span class="section-sub">Escolhe o que te apetece hoje</span>
+      </div>
+      <div class="category-row" id="categoryRow"></div>
+    </section>
+
+    <section class="section" id="storesSection">
+      <div class="section-head">
+        <h2 id="storesTitle">Lojas perto de ti</h2>
+        <span class="section-sub" id="storesCount"></span>
+      </div>
+      <div class="store-grid" id="storeGrid"></div>
+    </section>
+
+    <section class="section promo-strip">
+      <div class="promo-card promo-a">
+        <span>🎁 Primeira encomenda</span>
+        <h3>15% OFF em Kz 2 000+</h3>
+        <p>Usa o código <b>MAMBOS15</b> no checkout.</p>
+      </div>
+      <div class="promo-card promo-b">
+        <span>💳 Pagamento à tua maneira</span>
+        <h3>Multicaixa, Cartão ou Carteira</h3>
+        <p>Sem complicações, com recibo digital por WhatsApp.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-grid">
+      <div>
+        <div class="footer-brand"><span class="brand-mark">M</span> Mambos Delivered</div>
+        <p>A super app de entregas de Luanda. Os teus mambos, do bairro à porta.</p>
+      </div>
+      <div>
+        <h4>Contacte-nos</h4>
+        <ul>
+          <li>📞 +244 923 000 000</li>
+          <li>💬 WhatsApp: +244 923 000 001</li>
+          <li>✉️ ola@mambosdelivered.ao</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Ajuda</h4>
+        <ul>
+          <li><a href="#catalog" data-static>Sobre nós</a></li>
+          <li><a href="#catalog" data-static>Termos e Condições</a></li>
+          <li><a href="#catalog" data-static>Política de Privacidade</a></li>
+          <li><a href="#catalog" data-static>FAQ</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Seja parceiro</h4>
+        <ul>
+          <li><a href="#catalog" data-static>Registar loja</a></li>
+          <li><a href="#catalog" data-static>Ser estafeta</a></li>
+          <li><span class="store-badge">▶ Google Play</span> <span class="store-badge"> App Store</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">Mambos Delivered © 2026 · Todos os direitos reservados · Feito em Luanda 🇦🇴</div>
+  </footer>
+
+  <!-- Modal de morada -->
+  <div class="overlay" id="locationOverlay" hidden>
+    <div class="modal location-modal" role="dialog" aria-modal="true" aria-labelledby="locationTitle">
+      <div class="modal-head">
+        <h3 id="locationTitle">Onde vamos entregar os teus mambos?</h3>
+        <button class="icon-close" data-close="locationOverlay" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <p class="muted">Confirma o teu bairro em Luanda para vermos as lojas disponíveis e o tempo de entrega.</p>
+      <label class="field">
+        <span>Morada ou bairro</span>
+        <input id="locationInput" type="text" placeholder="Ex.: Maianga, Talatona, Kilamba..." autocomplete="off">
+      </label>
+      <div class="location-chips" id="locationChips"></div>
+      <div class="modal-actions">
+        <button class="primary-btn" id="confirmLocationBtn" type="button">Confirmar morada</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Vista de loja / produtos -->
+  <div class="overlay" id="storeOverlay" hidden>
+    <div class="store-sheet" role="dialog" aria-modal="true" aria-labelledby="storeSheetTitle">
+      <div class="sheet-cover" id="sheetCover">
+        <button class="icon-close light" data-close="storeOverlay" type="button" aria-label="Fechar">✕</button>
+        <div class="sheet-cover-content">
+          <span class="sheet-emoji" id="sheetEmoji"></span>
+          <div>
+            <h2 id="storeSheetTitle"></h2>
+            <p id="storeSheetMeta"></p>
+          </div>
+        </div>
+      </div>
+      <div class="sheet-body" id="sheetBody"></div>
+    </div>
+  </div>
+
+  <!-- Carrinho lateral -->
+  <div class="overlay" id="cartOverlay" hidden>
+    <aside class="cart-drawer" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
+      <div class="modal-head">
+        <h3 id="cartTitle">O teu carrinho</h3>
+        <button class="icon-close" data-close="cartOverlay" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <div class="cart-items" id="cartItems"></div>
+      <div class="cart-summary" id="cartSummary"></div>
+    </aside>
+  </div>
+
+  <!-- Checkout -->
+  <div class="overlay" id="checkoutOverlay" hidden>
+    <div class="modal checkout-modal" role="dialog" aria-modal="true" aria-labelledby="checkoutTitle">
+      <div class="modal-head">
+        <h3 id="checkoutTitle">Finalizar encomenda</h3>
+        <button class="icon-close" data-close="checkoutOverlay" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <div class="checkout-body" id="checkoutBody"></div>
+    </div>
+  </div>
+
+  <!-- Chat / apoio -->
+  <button class="chat-fab" id="chatFab" type="button" aria-label="Abrir apoio ao cliente">💬</button>
+  <div class="chat-panel" id="chatPanel" hidden>
+    <div class="chat-head"><b>🛵 Apoio Mambos</b><button class="icon-close" id="chatClose" type="button" aria-label="Fechar">✕</button></div>
+    <div class="chat-messages" id="chatMessages">
+      <div class="bubble bot">Olá! 👋 Como podemos ajudar com os teus mambos hoje?</div>
+    </div>
+    <form class="chat-form" id="chatForm">
+      <input id="chatInput" type="text" placeholder="Escreve uma mensagem..." autocomplete="off">
+      <button class="primary-btn" type="submit">Enviar</button>
+    </form>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

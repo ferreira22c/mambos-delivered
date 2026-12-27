@@ -1,0 +1,67 @@
+# Mambos Delivered — Render Blueprint
+# Guia completo em DEPLOY.md (secção "Render").
+#
+# Plano gratuito (testes): o disco é efémero — a base SQLite perde dados em cada deploy/reinício.
+# Para clientes reais: mudar plan para starter/pago e descomentar o bloco `disk` + DATABASE_PATH abaixo.
+services:
+  - type: web
+    name: mambos-delivered
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: cd frontend && npm ci && npm run build && cd ../server && npm ci
+    startCommand: cd server && npm start
+    healthCheckPath: /api/health
+    # Para produção paga, descomentar:
+    # disk:
+    #   name: mambos-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 24.16.0
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ALLOW_DEMO_TOPUP
+        value: "false"
+      - key: DATABASE_PATH
+        value: ./data/mambos.db
+        # Com disk persistente usar: /var/data/mambos.db
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_NAME
+        value: Administrador Mambos
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PHONE
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_3DS_MODE
+        value: automatic
+      - key: STRIPE_CONNECT_ENABLED
+        value: "true"
+      - key: STRIPE_CONNECT_COUNTRY
+        value: US
+      - key: STRIPE_PLATFORM_FEE_PERCENT
+        value: "5"
+      - key: AUTH_RATE_LIMIT_MAX
+        value: "100"
+      - key: STRIPE_INTENT_RATE_LIMIT_MAX
+        value: "60"
+      - key: GOOGLE_CLIENT_ID
+        value: ""
+      - key: MULTICAIXA_API_KEY
+        value: ""
+      - key: MULTICAIXA_MERCHANT_ID
+        value: ""
+      - key: MULTICAIXA_API_URL
+        value: ""

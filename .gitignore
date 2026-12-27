@@ -1,0 +1,20 @@
+# Dependências e builds (o Render reconstrói a partir do código)
+node_modules/
+frontend/node_modules/
+server/node_modules/
+frontend/dist/
+frontend/.angular/
+
+# Segredos e configuração local — NUNCA versionar
+server/.env
+server/.env.*
+!server/.env.example
+
+# Base de dados SQLite, logs e ficheiros temporários
+server/data/
+*.log
+*.tmp
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
