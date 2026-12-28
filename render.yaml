@@ -9,7 +9,8 @@ services:
     runtime: node
     plan: free
     region: frankfurt
-    buildCommand: cd frontend && npm ci && npm run build && cd ../server && npm ci
+    # --include=dev: em build com NODE_ENV=production o npm omite devDependencies (Angular CLI)
+    buildCommand: cd frontend && npm ci --include=dev && npm run build && cd ../server && npm ci
     startCommand: cd server && npm start
     healthCheckPath: /api/health
     # Para produção paga, descomentar:
