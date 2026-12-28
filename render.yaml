@@ -1,23 +1,22 @@
 # Mambos Delivered — Render Blueprint
 # Guia completo em DEPLOY.md (secção "Render").
 #
-# Plano gratuito (testes): o disco é efémero — a base SQLite perde dados em cada deploy/reinício.
-# Para clientes reais: mudar plan para starter/pago e descomentar o bloco `disk` + DATABASE_PATH abaixo.
+# Produção: plano Starter (pago) + Persistent Disk. O plano gratuito tem disco efémero
+# e perde a base SQLite em cada deploy/reinício.
 services:
   - type: web
     name: mambos-delivered
     runtime: node
-    plan: free
+    plan: starter
     region: frankfurt
     # --include=dev: em build com NODE_ENV=production o npm omite devDependencies (Angular CLI)
     buildCommand: cd frontend && npm ci --include=dev && npm run build && cd ../server && npm ci
     startCommand: cd server && npm start
     healthCheckPath: /api/health
-    # Para produção paga, descomentar:
-    # disk:
-    #   name: mambos-data
-    #   mountPath: /var/data
-    #   sizeGB: 1
+    disk:
+      name: mambos-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: 24.16.0
@@ -28,8 +27,7 @@ services:
       - key: ALLOW_DEMO_TOPUP
         value: "false"
       - key: DATABASE_PATH
-        value: ./data/mambos.db
-        # Com disk persistente usar: /var/data/mambos.db
+        value: /var/data/mambos.db
       - key: JWT_SECRET
         generateValue: true
       - key: ADMIN_NAME

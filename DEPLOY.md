@@ -141,20 +141,20 @@ Se usares **Cloudflare**, mantém SSL *Full (strict)* e **não ativa** compress�
 
 O Stripe cobra cartões em AOA; para **Multicaixa Express** e **Referência Multicaixa** é necessário um PSP/gateway local angolano (ex.: integração com o banco/agregador autorizado). O adaptador `multicaixa.js` define `createPayment(order)` e `verifyWebhook(req)`: basta preencher a chamada HTTP à API do PSP e validar a assinatura do webhook, sem alterar o fluxo de encomendas.
 
-## 7. Render (plano gratuito para testar)
+## 7. Render (produção com disco persistente)
 
 O repositório inclui `render.yaml` (Blueprint) e `.gitignore` (exclui `server/.env`, `node_modules`, `frontend/dist` e `server/data`).
 
 1. Envia o projeto para um repositório GitHub (privado ou público).
-2. No Render: **New + → Blueprint** → escolhe o repositório → **Apply**. O Render lê `render.yaml`, instala frontend/backend, compila o Angular e inicia `server/src/index.js` com `NODE_ENV=production`.
+2. No Render: **New + → Blueprint** → escolhe o repositório → **Apply**. O Render lê `render.yaml`, instala frontend/backend, compila o Angular e inicia `server/src/index.js` com `NODE_ENV=production`, com o plano **Starter** e um **Persistent Disk** de 1 GB montado em `/var/data`.
 3. No painel do serviço (Environment), preenche os segredos marcados `sync: false`: `ADMIN_EMAIL`, `ADMIN_PHONE`, `ADMIN_PASSWORD` (mín. 8 caracteres), `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`. O `JWT_SECRET` é gerado automaticamente pelo Render. Nunca colar segredos no chat nem no repositório.
-4. O primeiro deploy fica em `https://<nome-do-servico>.onrender.com`. Confirma `GET /api/health` (deve devolver `ok: true`, `stores: 6`, `products: 20`). Enquanto `PUBLIC_URL` não estiver definido, o backend usa `RENDER_EXTERNAL_URL` para as URLs de retorno do Connect.
+4. Confirma que `DATABASE_PATH=/var/data/mambos.db` e que o disco está montado em `/var/data`. O primeiro deploy fica em `https://<nome-do-servico>.onrender.com`; confirma `GET /api/health` (deve devolver `ok: true`, `stores: 6`, `products: 20`). Enquanto `PUBLIC_URL` não estiver definido, o backend usa `RENDER_EXTERNAL_URL` para as URLs de retorno do Connect.
 5. No Stripe Dashboard → Developers → Webhooks, adiciona o endpoint `https://<nome-do-servico>.onrender.com/api/webhooks/stripe` com os eventos `payment_intent.succeeded`, `payment_intent.payment_failed`, `charge.refunded`, `account.updated`, `payment_intent.amount_capturable_updated`. Copia o novo signing secret para `STRIPE_WEBHOOK_SECRET` no Render e faz redeploy. O segredo do Stripe CLI local não valida o endpoint do Render.
 6. Para aceitar pagamentos com cartão em live no Render é obrigatório que o Stripe tenha o webhook acima configurado; os SetupIntents/PaymentIntents usam as chaves live do Render.
 
-### Limitações importantes do plano gratuito
+### Persistência de dados no Render
 
-- O serviço **adormece após ~15 min sem tráfego** (o primeiro pedido seguinte pode demorar 30–50 s).
-- O disco é **efémero**: a base SQLite (`server/data/mambos.db`) é recriada em cada deploy/reinício e perde contas, encomendas e pagamentos registados. Serve para testar o fluxo com clientes, **não para vender a sério**.
-- Para produção no Render: mudar `plan` para pago (starter), descomentar `disk` (`mountPath: /var/data`, 1 GB) e definir `DATABASE_PATH=/var/data/mambos.db`; opcionalmente ligar domínio próprio e `PUBLIC_URL=https://mambosdelivered.ao`.
+- O **plano gratuito não serve para dados reais**: o sistema de ficheiros é efémero (a base SQLite é recriada em cada deploy/reinício, perdendo contas, encomendas, saldos e pagamentos) e o serviço adormece após ~15 min sem tráfego.
+- Em produção é obrigatório **Starter (pago) + Persistent Disk** montado em `/var/data` + `DATABASE_PATH=/var/data/mambos.db`. Assim utilizadores, saldos e encomendas sobrevivem a deploys e reinícios.
+- O disco persistente não é um backup: continua a recomendar-se cópia de segurança periódica do ficheiro SQLite e `JWT_SECRET` estável (se o `JWT_SECRET` mudar, as sessões abertas deixam de ser válidas).
 - OTP por SMS, Google Sign-In e Multicaixa continuam pendentes (ver checklist). Clientes criam conta e entram com email + palavra-passe.
