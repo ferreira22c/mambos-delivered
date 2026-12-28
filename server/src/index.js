@@ -100,6 +100,7 @@ app.use('/api', catalogRouter);
 app.use('/api/orders', ordersRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/payments/stripe/intent', stripeIntentRateLimit);
+app.use('/api/payments/stripe/wallet', stripeIntentRateLimit);
 app.use('/api/payments', stripeRouter);
 app.use('/api/stripe/connect', stripeConnectRouter);
 

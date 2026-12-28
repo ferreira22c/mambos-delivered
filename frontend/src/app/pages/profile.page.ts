@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import type { Stripe, StripeCardElement } from '@stripe/stripe-js';
 // "/pure" carrega Stripe.js apenas quando uma chave publicável está configurada.
 import { loadStripe } from '@stripe/stripe-js/pure';
-import { ConnectStatus, PaymentConfig, SavedCard } from '../models';
+import { ConnectStatus, PaymentConfig, SavedCard, WalletTopupConfirmResponse } from '../models';
 import { ApiService } from '../services/api.service';
 import { AuthService } from '../services/auth.service';
 import { LocationService } from '../services/location.service';
@@ -74,13 +74,74 @@ interface WalletTx {
               <span style="font-size:32px">👛</span>
             </div>
             <div class="page-card" style="margin-top:12px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                <h3 style="margin:0">Movimentos</h3>
-                <button class="secondary-btn" type="button" style="padding:7px 11px;font-size:12px"
-                  [disabled]="topupBusy()" (click)="topupDemo()">
-                  {{ topupBusy() ? 'A carregar...' : '+ Kz 5 000 (demo)' }}
-                </button>
-              </div>
+              @if (!topupOpen()) {
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                  <div>
+                    <h3 style="margin:0">Adicionar dinheiro</h3>
+                    <p class="muted inline" style="margin-top:4px">Carrega a carteira com cartão Visa ou Mastercard.</p>
+                  </div>
+                  @if (cardsAvailable()) {
+                    <button class="primary-btn" type="button" style="padding:8px 12px;font-size:12px"
+                      [disabled]="topupBusy()" (click)="openTopup()">＋ Adicionar dinheiro</button>
+                  } @else {
+                    <span class="muted" style="font-size:12px">Pagamento com cartão indisponível.</span>
+                  }
+                </div>
+              } @else {
+                <h3 style="margin:0 0 4px">Adicionar dinheiro</h3>
+                <p class="muted inline" style="margin-bottom:10px">Escolhe o valor (entre Kz 500 e Kz 500 000). O saldo é creditado assim que o pagamento for confirmado.</p>
+                <div class="location-chips" style="margin:0 0 10px">
+                  @for (v of topupPresets; track v) {
+                    <button type="button" [class.active]="topupAmount() === v" [disabled]="topupBusy()"
+                      (click)="topupAmount.set(v)">{{ fmt(v) }}</button>
+                  }
+                </div>
+                <label class="field inline-field" style="margin-bottom:10px">
+                  <span>Outro valor (Kz)</span>
+                  <input type="number" min="500" max="500000" step="100" [value]="topupAmount()"
+                    [disabled]="topupBusy()" (input)="onTopupAmountInput($event)">
+                </label>
+                @if (cards().length) {
+                  <div class="pay-methods" style="margin:0 0 10px">
+                    @for (c of cards(); track c.id) {
+                      <label class="pay-option" [class.selected]="topupCardId() === c.id">
+                        <input type="radio" name="topup-card" [checked]="topupCardId() === c.id"
+                          [disabled]="topupBusy()" (change)="selectTopupCard(c.id)">
+                        💳 {{ brandLabel(c.brand) }} •••• {{ c.last4 }}
+                        <span class="pay-note">Validade {{ expiry(c) }}</span>
+                      </label>
+                    }
+                    <label class="pay-option" [class.selected]="!topupCardId()">
+                      <input type="radio" name="topup-card" [checked]="!topupCardId()"
+                        [disabled]="topupBusy()" (change)="selectTopupCard('')">
+                      ➕ Pagar com um cartão novo
+                    </label>
+                  </div>
+                }
+                @if (!topupCardId()) {
+                  <div class="card-fields" style="margin-bottom:10px">
+                    <div #topupCardEl class="stripe-element-box" [class.focused]="topupFocused()"
+                      aria-label="Dados do cartão para carregar a carteira (Stripe Elements)"></div>
+                    <p class="secure-note">🔒 Os dados do cartão são introduzidos diretamente no iframe seguro do Stripe e nunca passam pelo servidor Mambos. O banco pode pedir confirmação (3D Secure).</p>
+                  </div>
+                }
+                @if (topupError()) { <p class="error-text" style="margin:0 0 8px">{{ topupError() }}</p> }
+                @if (topupNotice()) { <p class="muted inline" style="margin:0 0 8px">{{ topupNotice() }}</p> }
+                <div class="panel-actions">
+                  <button class="primary-btn" type="button" [disabled]="topupBusy() || (!topupCardId() && !topupCardElement())" (click)="payTopup()">
+                    {{ topupBusy() ? 'A processar pagamento...' : 'Pagar ' + fmt(topupAmount()) }}
+                  </button>
+                  <button class="secondary-btn" type="button" [disabled]="topupBusy()" (click)="closeTopup()">Cancelar</button>
+                </div>
+                @if (pendingTopupId()) {
+                  <button class="secondary-btn" type="button" style="margin-top:8px" [disabled]="topupBusy()" (click)="checkPendingTopup()">
+                    Já paguei · confirmar saldo
+                  </button>
+                }
+              }
+            </div>
+            <div class="page-card" style="margin-top:12px">
+              <h3 style="margin:0 0 6px">Movimentos</h3>
               @if (txError()) { <p class="error-text" style="margin:8px 0 0">{{ txError() }}</p> }
               @if (transactions().length) {
                 @for (tx of transactions(); track $index) {
@@ -240,7 +301,19 @@ export class ProfilePage {
 
   readonly transactions = signal<WalletTx[]>([]);
   readonly txError = signal<string | null>(null);
+  readonly topupPresets = [2000, 5000, 10000, 20000, 50000];
+  readonly topupOpen = signal(false);
+  readonly topupAmount = signal(5000);
+  readonly topupCardId = signal('');
   readonly topupBusy = signal(false);
+  readonly topupError = signal<string | null>(null);
+  readonly topupNotice = signal<string | null>(null);
+  readonly topupFocused = signal(false);
+  readonly topupCardElement = signal<StripeCardElement | null>(null);
+  readonly pendingTopupId = signal<string | null>(null);
+  private readonly topupCardEl = viewChild<ElementRef<HTMLDivElement>>('topupCardEl');
+  private topupElements: ReturnType<Stripe['elements']> | null = null;
+  private topupMountedOn: HTMLElement | null = null;
 
   readonly addresses = signal<SavedAddress[]>([]);
   readonly addrLabel = signal('Casa');
@@ -303,6 +376,17 @@ export class ProfilePage {
       if (!open || !stripe || !container) return;
       setTimeout(() => {
         if (this.addingCard()) this.mountCardElement();
+      }, 0);
+    });
+    // Monta o Stripe Card Element da recarga quando o formulário está aberto e o cartão novo está selecionado.
+    effect(() => {
+      const open = this.topupOpen();
+      const cardId = this.topupCardId();
+      const stripe = this.stripe();
+      const container = this.topupCardEl()?.nativeElement;
+      if (!open || cardId || !stripe || !container) return;
+      setTimeout(() => {
+        if (this.topupOpen() && !this.topupCardId()) this.mountTopupCardElement();
       }, 0);
     });
   }
@@ -518,16 +602,173 @@ export class ProfilePage {
     }
   }
 
-  async topupDemo(): Promise<void> {
+  private mountTopupCardElement(): void {
+    const stripe = this.stripe();
+    const container = this.topupCardEl()?.nativeElement;
+    if (!stripe || !container) return;
+    if (this.topupMountedOn === container && this.topupCardElement()) return;
+    this.destroyTopupCardElement();
+    this.topupElements = stripe.elements({ locale: 'pt' });
+    const card = this.topupElements.create('card', {
+      style: {
+        base: {
+          color: '#1b1d21',
+          fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          fontSize: '15px',
+          '::placeholder': { color: '#9aa0aa' },
+        },
+        invalid: { color: '#e5484d' },
+      },
+    });
+    card.mount(container);
+    card.on('change', (event) => {
+      if (event.error?.message) this.topupError.set(event.error.message);
+    });
+    card.on('focus', () => this.topupFocused.set(true));
+    card.on('blur', () => this.topupFocused.set(false));
+    this.topupMountedOn = container;
+    this.topupCardElement.set(card);
+  }
+
+  private destroyTopupCardElement(): void {
+    try { this.topupCardElement()?.destroy(); } catch { /* ignore */ }
+    this.topupCardElement.set(null);
+    this.topupElements = null;
+    this.topupMountedOn = null;
+    this.topupFocused.set(false);
+  }
+
+  async openTopup(): Promise<void> {
+    this.topupError.set(null);
+    this.topupNotice.set(null);
+    const stripe = await this.ensureStripe();
+    if (!stripe) {
+      const msg = this.cardsError() || 'Pagamento com cartão indisponível neste servidor.';
+      this.topupError.set(msg);
+      this.toast.error(msg);
+      return;
+    }
+    this.pendingTopupId.set(null);
+    this.topupCardId.set(this.cards()[0]?.id || '');
+    this.topupOpen.set(true);
+  }
+
+  closeTopup(): void {
+    this.destroyTopupCardElement();
+    this.topupOpen.set(false);
+    this.topupError.set(null);
+    this.topupNotice.set(null);
+    this.pendingTopupId.set(null);
+    this.topupCardId.set('');
+  }
+
+  selectTopupCard(id: string): void {
+    if (id) this.destroyTopupCardElement();
+    this.topupCardId.set(id);
+    this.topupError.set(null);
+    this.topupNotice.set(null);
+  }
+
+  onTopupAmountInput(event: Event): void {
+    const value = Number.parseInt((event.target as HTMLInputElement).value, 10);
+    this.topupAmount.set(Number.isFinite(value) ? value : 0);
+  }
+
+  private finishTopup(message: string): void {
+    this.closeTopup();
+    this.toast.success(message);
+  }
+
+  async payTopup(): Promise<void> {
+    const stripe = this.stripe();
+    const token = this.auth.token();
+    const amount = Number(this.topupAmount());
+    const savedCardId = this.topupCardId();
+    this.topupError.set(null);
+    this.topupNotice.set(null);
+    if (!stripe || !token) {
+      this.topupError.set('Inicia sessão para adicionar dinheiro à carteira.');
+      return;
+    }
+    if (!Number.isInteger(amount) || amount < 500 || amount > 500000) {
+      this.topupError.set('Escolhe um valor inteiro entre Kz 500 e Kz 500 000.');
+      return;
+    }
+    if (!savedCardId && !this.topupCardElement()) {
+      this.topupError.set('O campo do cartão ainda não está pronto. Tenta novamente.');
+      return;
+    }
     this.topupBusy.set(true);
-    this.txError.set(null);
     try {
-      await firstValueFrom(this.api.topupDemo(5000));
+      const intent = await firstValueFrom(this.api.createWalletTopupIntent(
+        { amount, ...(savedCardId ? { savedPaymentMethodId: savedCardId } : {}) }, token,
+      ));
+      if (!intent?.clientSecret) throw new Error('O servidor não devolveu o clientSecret do pagamento.');
+      const user = this.auth.user();
+      const result = savedCardId
+        ? await stripe.confirmCardPayment(intent.clientSecret, { payment_method: savedCardId })
+        : await stripe.confirmCardPayment(intent.clientSecret, {
+            payment_method: {
+              card: this.topupCardElement()!,
+              billing_details: {
+                name: user?.name || undefined,
+                email: user?.email || undefined,
+                phone: user?.phone || undefined,
+              },
+            },
+          });
+      if (result.error) {
+        this.topupError.set(result.error.message || 'Não foi possível concluir o pagamento.');
+        return;
+      }
+      const paymentIntentId = result.paymentIntent?.id || intent.paymentIntentId;
+      const status = result.paymentIntent?.status;
+      if (status === 'succeeded' && paymentIntentId) {
+        const confirmed = await firstValueFrom(this.api.confirmWalletTopup(paymentIntentId, token));
+        await this.auth.refreshMe();
+        await this.loadTransactions();
+        if (confirmed?.ok) {
+          this.finishTopup(`Carteira carregada com ${formatKz(confirmed.amountKz || amount)}!`);
+        } else {
+          this.pendingTopupId.set(paymentIntentId);
+          this.topupNotice.set('O pagamento foi recebido e está a ser processado. O saldo aparece em breve.');
+        }
+        return;
+      }
+      if ((status === 'processing' || status === 'requires_action') && paymentIntentId) {
+        this.pendingTopupId.set(paymentIntentId);
+        this.topupNotice.set(status === 'requires_action'
+          ? 'Completa a autenticação do banco para finalizar o pagamento.'
+          : 'Pagamento em processamento. O saldo será creditado automaticamente assim que o banco confirmar.');
+        return;
+      }
+      this.topupError.set(`O pagamento não foi concluído (estado: ${status || 'desconhecido'}). Tenta novamente com outro cartão.`);
+    } catch (err) {
+      this.topupError.set(this.api.errorMessage(err));
+    } finally {
+      this.topupBusy.set(false);
+    }
+  }
+
+  async checkPendingTopup(): Promise<void> {
+    const token = this.auth.token();
+    const paymentIntentId = this.pendingTopupId();
+    if (!token || !paymentIntentId) return;
+    this.topupBusy.set(true);
+    this.topupError.set(null);
+    try {
+      const confirmed: WalletTopupConfirmResponse = await firstValueFrom(
+        this.api.confirmWalletTopup(paymentIntentId, token),
+      );
       await this.auth.refreshMe();
       await this.loadTransactions();
-      this.toast.success('Carteira carregada com Kz 5 000 (demo).');
+      if (confirmed?.ok) {
+        this.finishTopup(`Carteira carregada com ${formatKz(confirmed.amountKz || this.topupAmount())}!`);
+      } else {
+        this.topupNotice.set('O pagamento ainda está a ser processado pelo banco. Tenta novamente dentro de momentos.');
+      }
     } catch (err) {
-      this.txError.set(this.api.errorMessage(err));
+      this.topupError.set(this.api.errorMessage(err));
     } finally {
       this.topupBusy.set(false);
     }

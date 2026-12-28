@@ -14,6 +14,8 @@ import {
   SetupIntentResponse,
   Store,
   User,
+  WalletTopupConfirmResponse,
+  WalletTopupIntentResponse,
 } from '../models';
 
 export const BACKEND_OFFLINE_MESSAGE =
@@ -150,6 +152,27 @@ export class ApiService {
     );
   }
 
+  createWalletTopupIntent(
+    body: { amount: number; savedPaymentMethodId?: string },
+    token?: string | null,
+  ): Observable<WalletTopupIntentResponse> {
+    return this.handle(
+      this.http.post<WalletTopupIntentResponse>(`${this.base}/payments/stripe/wallet/topup-intent`, body, {
+        headers: this.authHeaders(token),
+      }),
+    );
+  }
+
+  confirmWalletTopup(paymentIntentId: string, token?: string | null): Observable<WalletTopupConfirmResponse> {
+    return this.handle(
+      this.http.post<WalletTopupConfirmResponse>(
+        `${this.base}/payments/stripe/wallet/topup-confirm`,
+        { paymentIntentId },
+        { headers: this.authHeaders(token) },
+      ),
+    );
+  }
+
   stripeConnectOnboard(token?: string | null): Observable<{ url: string }> {
     return this.handle(
       this.http.post<{ url: string }>(`${this.base}/stripe/connect/onboard`, {}, { headers: this.authHeaders(token) }),
@@ -201,10 +224,6 @@ export class ApiService {
 
   walletTransactions(token?: string | null): Observable<unknown> {
     return this.handle(this.http.get(`${this.base}/auth/wallet/transactions`, { headers: this.authHeaders(token) }));
-  }
-
-  topupDemo(amount: number, token?: string | null): Observable<unknown> {
-    return this.handle(this.http.post(`${this.base}/auth/wallet/topup-demo`, { amount }, { headers: this.authHeaders(token) }));
   }
 
   google(idToken: string): Observable<AuthResponse> {

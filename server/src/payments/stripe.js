@@ -4,11 +4,11 @@ import Stripe from 'stripe';
 import {
   db, nowIso, getOrderByCode, getStoreById, getUserById,
   getPaymentByOrder, insertPayment, updatePaymentStatus, claimWebhookEvent,
-  withTransaction
+  creditWalletTopupTx, withTransaction
 } from '../db.js';
 import { recomputeOrderTotal, PLATFORM_FEE_RATE } from '../pricing.js';
 import { requireAuth, requireRole, optionalAuth } from '../auth.js';
-import { HttpError, asyncHandler } from '../utils.js';
+import { HttpError, asyncHandler, assertIntegerAmount } from '../utils.js';
 
 let stripeClientOverride = null;
 
@@ -199,6 +199,141 @@ stripeRouter.delete('/stripe/cards/:id', requireAuth, asyncHandler(async (req, r
   res.json({ ok: true, cards });
 }));
 
+/* --- Recarga da Carteira Mambos com cartão (Stripe) --- */
+
+export const WALLET_TOPUP_MIN_KZ = 500;
+export const WALLET_TOPUP_MAX_KZ = 500000;
+const WALLET_TOPUP_PURPOSE = 'wallet_topup';
+const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9]+$/;
+
+/** Extrai os dados de recarga dos metadados do PaymentIntent (sem validar valor/estado). */
+function walletTopupFromIntent(intent) {
+  if (intent?.metadata?.purpose !== WALLET_TOPUP_PURPOSE) return null;
+  const userId = String(intent.metadata.userId || '').trim();
+  const amountKz = Number.parseInt(intent.metadata.topupAmountKz, 10);
+  const paymentIntentId = String(intent.id || '').trim();
+  if (!userId || !PAYMENT_INTENT_ID.test(paymentIntentId)) return null;
+  if (!Number.isInteger(amountKz) || amountKz < WALLET_TOPUP_MIN_KZ || amountKz > WALLET_TOPUP_MAX_KZ) return null;
+  return { userId, amountKz, paymentIntentId };
+}
+
+/** Confirma no objecto Stripe que o pagamento foi mesmo recebido no valor certo (AOA). */
+function verifiedWalletTopup(intent) {
+  const base = walletTopupFromIntent(intent);
+  if (!base || intent.status !== 'succeeded') return null;
+  const expectedMinor = base.amountKz * 100;
+  if (String(intent.currency || '').toLowerCase() !== 'aoa') return null;
+  if (Number(intent.amount) !== expectedMinor) return null;
+  if (intent.amount_received !== undefined && intent.amount_received !== null && Number(intent.amount_received) !== expectedMinor) return null;
+  return base;
+}
+
+/** POST /api/payments/stripe/wallet/topup-intent — PaymentIntent para carregar a Carteira Mambos. */
+stripeRouter.post('/stripe/wallet/topup-intent', requireAuth, asyncHandler(async (req, res) => {
+  const stripe = requireStripeClient();
+  const amountKz = assertIntegerAmount(req.body?.amount, 'amount', { min: WALLET_TOPUP_MIN_KZ, max: WALLET_TOPUP_MAX_KZ });
+  const savedPaymentMethodId = req.body?.savedPaymentMethodId
+    ? String(req.body.savedPaymentMethodId).trim()
+    : null;
+
+  const fresh = getUserById(req.user.id);
+  let savedCard = null;
+  let customerId = null;
+  if (savedPaymentMethodId) {
+    if (!CARD_PAYMENT_METHOD_ID.test(savedPaymentMethodId)) {
+      throw new HttpError(404, 'Cartão guardado não encontrado na tua conta', 'CARD_NOT_FOUND');
+    }
+    customerId = await getOrCreateStripeCustomer(stripe, fresh);
+    savedCard = await getOwnedCard(stripe, getUserById(req.user.id), savedPaymentMethodId);
+  }
+
+  const intentParams = {
+    amount: amountKz * 100,
+    currency: 'aoa',
+    automatic_payment_methods: { enabled: true },
+    payment_method_options: { card: { request_three_d_secure: threeDsMode() } },
+    description: 'Recarga Carteira Mambos',
+    metadata: {
+      purpose: WALLET_TOPUP_PURPOSE,
+      userId: req.user.id,
+      topupAmountKz: String(amountKz)
+    }
+  };
+  // Só associa um Customer quando o pagamento usa um cartão guardado. Com cartão novo,
+  // o PaymentIntent não leva customer para o Stripe não guardar o cartão automaticamente.
+  if (savedCard) {
+    intentParams.customer = customerId;
+    intentParams.metadata.savedPaymentMethodId = savedCard.id;
+  }
+  if (fresh?.email) intentParams.receipt_email = fresh.email;
+
+  let intent;
+  try {
+    intent = await stripe.paymentIntents.create(intentParams);
+  } catch (err) {
+    console.error('[stripe/wallet] falha ao criar PaymentIntent de recarga:', err.message);
+    throw new HttpError(502, `Stripe rejeitou o pedido de recarga: ${err.message}`);
+  }
+
+  res.json({
+    clientSecret: intent.client_secret,
+    paymentIntentId: intent.id,
+    amount: amountKz * 100,
+    amountKz,
+    currency: 'aoa',
+    ...(savedCard ? { savedPaymentMethodId: savedCard.id } : {})
+  });
+}));
+
+/**
+ * POST /api/payments/stripe/wallet/topup-confirm — confirma o pagamento no Stripe e credita a carteira.
+ * Idempotente com o webhook payment_intent.succeeded (o saldo só é creditado uma vez por PaymentIntent).
+ */
+stripeRouter.post('/stripe/wallet/topup-confirm', requireAuth, asyncHandler(async (req, res) => {
+  const stripe = requireStripeClient();
+  const paymentIntentId = String(req.body?.paymentIntentId || '').trim();
+  if (!PAYMENT_INTENT_ID.test(paymentIntentId)) {
+    throw new HttpError(400, 'paymentIntentId inválido');
+  }
+
+  let intent;
+  try {
+    intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+  } catch (err) {
+    if (err?.statusCode === 404 || err?.code === 'resource_missing') {
+      throw new HttpError(404, 'Pagamento não encontrado');
+    }
+    console.error('[stripe/wallet] falha ao consultar PaymentIntent:', err.message);
+    throw new HttpError(502, `Stripe não conseguiu confirmar o pagamento: ${err.message}`);
+  }
+
+  const base = walletTopupFromIntent(intent);
+  if (!base || base.userId !== req.user.id) {
+    // Não revelar se o pagamento existe noutra conta.
+    throw new HttpError(404, 'Pagamento não encontrado');
+  }
+
+  if (intent.status !== 'succeeded') {
+    const balance = getUserById(req.user.id)?.wallet_balance ?? null;
+    if (intent.status === 'processing' || intent.status === 'requires_capture') {
+      return res.json({ ok: false, pending: true, status: intent.status, balance });
+    }
+    if (intent.status === 'canceled' || intent.status === 'requires_payment_method') {
+      throw new HttpError(409, 'O pagamento não foi concluído. Tenta novamente com outro cartão.', 'TOPUP_NOT_PAID');
+    }
+    return res.json({ ok: false, pending: true, status: intent.status, balance });
+  }
+
+  const verified = verifiedWalletTopup(intent);
+  if (!verified) {
+    console.error('[stripe/wallet] valores divergentes na recarga', paymentIntentId);
+    throw new HttpError(409, 'O valor recebido não corresponde à recarga pedida. Contacta o suporte.', 'TOPUP_MISMATCH');
+  }
+
+  const result = withTransaction(() => creditWalletTopupTx(req.user.id, verified.amountKz, verified.paymentIntentId));
+  res.json({ ok: true, credited: result.credited, balance: result.balance, amountKz: verified.amountKz });
+}));
+
 /** POST /api/payments/stripe/intent — cria PaymentIntent para uma encomenda. */
 stripeRouter.post('/stripe/intent', optionalAuth, asyncHandler(async (req, res) => {
   const stripe = requireStripeClient();
@@ -342,6 +477,16 @@ stripeWebhookRouter.post('/', asyncHandler(async (req, res) => {
 
     const obj = event.data?.object || {};
     if (event.type === 'payment_intent.succeeded') {
+      if (obj.metadata?.purpose === WALLET_TOPUP_PURPOSE) {
+        const topup = verifiedWalletTopup(obj);
+        if (!topup) {
+          console.error('[stripe/webhook] recarga de carteira inválida ou com valores divergentes:', obj.id);
+          return { matched: false, walletTopup: false };
+        }
+        const result = creditWalletTopupTx(topup.userId, topup.amountKz, topup.paymentIntentId);
+        console.log(`[stripe/webhook] recarga de carteira ${result.credited ? 'creditada' : 'já creditada'}: ${topup.amountKz} Kz (${topup.userId})`);
+        return { matched: true, walletTopup: true, credited: result.credited };
+      }
       const order = findOrderForIntent(obj);
       if (!order) { console.warn('[stripe/webhook] encomenda não encontrada para intent', obj.id); return { matched: false }; }
       const payment = getPaymentByOrder(order.id);
@@ -358,6 +503,10 @@ stripeWebhookRouter.post('/', asyncHandler(async (req, res) => {
     }
 
     if (event.type === 'payment_intent.payment_failed') {
+      if (obj.metadata?.purpose === WALLET_TOPUP_PURPOSE) {
+        console.warn('[stripe/webhook] recarga de carteira falhou:', obj.id);
+        return { matched: true, walletTopup: true, failed: true };
+      }
       const order = findOrderForIntent(obj);
       if (!order) { console.warn('[stripe/webhook] encomenda não encontrada para intent falhada', obj.id); return { matched: false }; }
       db.prepare("UPDATE orders SET payment_status = 'failed', updated_at = ? WHERE id = ?").run(nowIso(), order.id);

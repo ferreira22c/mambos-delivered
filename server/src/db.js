@@ -609,6 +609,21 @@ export function debitWallet(userId, amount, reason = 'compra', orderCode = null)
   return balance;
 }
 
+/**
+ * Credita uma recarga de carteira paga por Stripe, uma única vez por PaymentIntent.
+ * O chamador deve envolver a chamada numa transacção (withTransaction) para garantir atomicidade.
+ */
+export function creditWalletTopupTx(userId, amountKz, paymentIntentId, label = 'Recarga via cartão (Stripe)') {
+  // O ID do PaymentIntent fica em order_code (os códigos de encomenda começam por MMB-, logo não colidem).
+  const already = db.prepare('SELECT 1 FROM wallet_transactions WHERE order_code = ? LIMIT 1').get(paymentIntentId);
+  if (already) {
+    const user = getUserById(userId);
+    return { credited: false, balance: user ? user.wallet_balance : null };
+  }
+  const balance = creditWallet(userId, amountKz, label, paymentIntentId);
+  return { credited: true, balance };
+}
+
 export function listWalletTransactions(userId, limit = 100) {
   return db.prepare(`
     SELECT amount, balance_after, reason, order_code, created_at

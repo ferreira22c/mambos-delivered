@@ -90,6 +90,24 @@ export interface SetupIntentResponse {
   setupIntentId?: string;
 }
 
+export interface WalletTopupIntentResponse {
+  clientSecret: string;
+  paymentIntentId: string;
+  amount: number;
+  amountKz: number;
+  currency: string;
+  savedPaymentMethodId?: string;
+}
+
+export interface WalletTopupConfirmResponse {
+  ok: boolean;
+  pending?: boolean;
+  credited?: boolean;
+  balance?: number | null;
+  amountKz?: number;
+  status?: string;
+}
+
 export type PaymentMethod = 'stripe' | 'multicaixa' | 'wallet' | 'cash';
 
 export interface OrderItem {
