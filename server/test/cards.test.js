@@ -202,7 +202,7 @@ test('cartões: setup-intent cria Customer uma vez e reutiliza-o', async () => {
   assert.ok(setup, 'SetupIntent deve ser criado');
   assert.equal(setup.params.customer, demoCustomerId);
   assert.equal(setup.params.automatic_payment_methods.enabled, true);
-  assert.equal(setup.params.usage, 'off_session');
+  assert.equal(setup.params.usage, 'on_session');
   assert.equal(setup.params.payment_method_options.card.request_three_d_secure, 'automatic');
 
   calls.length = 0;

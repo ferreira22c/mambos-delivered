@@ -48,7 +48,7 @@ Ver `.env.example` para a lista completa:
 | `PUBLIC_URL` | URL público HTTPS do backend em live (default `http://localhost:4000`) |
 | `FRONTEND_URL` | URL do painel para onde `/connect/return` e `/connect/refresh` redirecionam (default `PUBLIC_URL`) |
 | `STRIPE_CONNECT_RETURN_URL`, `STRIPE_CONNECT_REFRESH_URL` | URLs HTTPS entregues ao Stripe no onboarding live (obrigatórios em live; ex.: `https://<túnel-ou-domínio>/api/stripe/connect/return`) |
-| `STRIPE_3DS_MODE` | `automatic` (default; só pede 3DS quando o banco/SCA obriga), `any` ou `challenge`. Aplicado a PaymentIntents e SetupIntents (cartões guardados); o Stripe não permite desligar totalmente o 3DS exigido pelo emissor |
+| `STRIPE_3DS_MODE` | `automatic` (default; só pede 3DS quando o banco/SCA obriga — modo menos intrusivo), `any` ou `challenge`. Aplicado a PaymentIntents e SetupIntents (cartões guardados); o Stripe não disponibiliza um modo "off" para o 3DS exigido pelo emissor |
 | `GOOGLE_CLIENT_ID` | Client ID do Google Sign-In; verificação real via `google-auth-library` |
 | `MULTICAIXA_API_KEY`, `MULTICAIXA_MERCHANT_ID`, `MULTICAIXA_API_URL` | Adaptador Multicaixa |
 | `CORS_ORIGINS` | Origens extra permitidas (por omissão `localhost:4200`) |
@@ -78,7 +78,7 @@ Eventos tratados com idempotência (tabela `webhook_events`): `payment_intent.su
 ## Cartões guardados (Stripe Customers + SetupIntents)
 
 - A tabela `users` tem a coluna `stripe_customer_id` (adicionada automaticamente por `ensureColumn` em bases de dados existentes). É o único dado de cartão persistido no SQLite; os cartões vivem no Stripe Customer e são listados em tempo real via `paymentMethods.list`.
-- `POST /api/payments/stripe/cards/setup-intent` (sessão obrigatória): cria ou reutiliza o Customer Stripe do utilizador e devolve `{ clientSecret, setupIntentId }` de um `SetupIntent` com `automatic_payment_methods`, `usage: 'off_session'` e `payment_method_options.card.request_three_d_secure = STRIPE_3DS_MODE`.
+- `POST /api/payments/stripe/cards/setup-intent` (sessão obrigatória): cria ou reutiliza o Customer Stripe do utilizador e devolve `{ clientSecret, setupIntentId }` de um `SetupIntent` com `automatic_payment_methods`, `usage: 'on_session'` (o cartão é usado pelo próprio cliente no checkout, evitando 3DS desnecessário ao guardar) e `payment_method_options.card.request_three_d_secure = STRIPE_3DS_MODE`.
 - No frontend (`/perfil` → **Cartões guardados**), o cartão é introduzido no **Stripe Card Element** e confirmado com `stripe.confirmCardSetup(clientSecret, { payment_method: { card, billing_details } })`; o 3D Secure é tratado pelo Stripe.js quando o banco exige.
 - `GET /api/payments/stripe/cards` (sessão obrigatória): devolve `{ cards: [{ id, brand, last4, expMonth, expYear, funding, country, createdAt }] }`; sem Customer devolve lista vazia sem criar Customer.
 - `DELETE /api/payments/stripe/cards/:id` (sessão obrigatória): valida que o `PaymentMethod` é do tipo `card` e pertence ao Customer do utilizador antes de fazer `paymentMethods.detach`; caso contrário devolve `404 CARD_NOT_FOUND` sem remover nada.

@@ -53,8 +53,9 @@ stripeRouter.get('/config', (_req, res) => {
 const CARD_PAYMENT_METHOD_ID = /^pm_[A-Za-z0-9]+$/;
 
 function threeDsMode() {
-  // 3DS: o Stripe não permite desligar a autenticação exigida pelo banco/regulamento.
-  // 'automatic' (default) só pede 3DS quando o emissor/SCA obriga; nunca é forçado.
+  // 3DS: 'automatic' é o modo menos intrusivo — só pede autenticação quando o
+  // emissor/SCA a exige, nunca a força. O Stripe não disponibiliza um modo "off":
+  // se o banco exigir 3DS, o pagamento não pode ser autenticado sem ele.
   return ['automatic', 'any', 'challenge'].includes(process.env.STRIPE_3DS_MODE)
     ? process.env.STRIPE_3DS_MODE
     : 'automatic';
@@ -233,7 +234,9 @@ stripeRouter.post('/stripe/cards/setup-intent', requireAuth, asyncHandler(async 
       // API Stripe 2026: payment_method_types foi substituído por automatic_payment_methods
       // (os métodos activos vêm do Dashboard; o cartão é confirmado com confirmCardSetup).
       automatic_payment_methods: { enabled: true },
-      usage: 'off_session',
+      // Os cartões guardados são usados pelo próprio cliente no checkout (on-session).
+      // 'off_session' fazia o Stripe pedir 3D Secure ao guardar o cartão em cartões SCA (PT/UE).
+      usage: 'on_session',
       payment_method_options: { card: { request_three_d_secure: threeDsMode() } },
       metadata: { userId: req.user.id }
     });
