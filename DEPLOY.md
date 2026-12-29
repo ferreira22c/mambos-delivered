@@ -47,6 +47,8 @@ STRIPE_CONNECT_RETURN_URL=
 # Limites de pedidos por IP (opcionais; valores por omissão)
 AUTH_RATE_LIMIT_MAX=100
 STRIPE_INTENT_RATE_LIMIT_MAX=60
+# Falhas de cartão por utilizador em 15 min antes de bloquear novas tentativas (card testing)
+STRIPE_FAILED_PAYMENT_MAX=3
 
 GOOGLE_CLIENT_ID=...        # OAuth Web client autorizado para https://mambosdelivered.ao
 MULTICAIXA_API_KEY=...      # quando o gateway angolano estiver contratado

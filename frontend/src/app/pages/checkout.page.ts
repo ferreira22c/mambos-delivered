@@ -13,7 +13,7 @@ import { CartService } from '../services/cart.service';
 import { LocationService } from '../services/location.service';
 import { ToastService } from '../services/toast.service';
 import { UiService } from '../services/ui.service';
-import { cardBrandLabel, cardExpiry, formatKz, unwrapArray, unwrapObject } from '../utils';
+import { cardBrandLabel, cardExpiry, formatKz, stripeErrorMessage, unwrapArray, unwrapObject } from '../utils';
 
 @Component({
   selector: 'app-checkout-page',
@@ -362,7 +362,7 @@ export class CheckoutPage {
     });
     card.mount(container);
     card.on('change', (event) => {
-      this.cardError.set(event.error?.message || null);
+      this.cardError.set(event.error ? stripeErrorMessage(event.error, event.error.message) : null);
     });
     card.on('focus', () => this.cardFocused.set(true));
     card.on('blur', () => this.cardFocused.set(false));
@@ -371,12 +371,19 @@ export class CheckoutPage {
   }
 
   setMethod(method: PaymentMethod): void {
+    if (method === this.method()) return;
     if (method === 'stripe' && !this.stripeAvailable()) {
       this.loadPaymentConfig();
     }
     this.method.set(method);
     this.error.set(null);
     this.stripeStatus.set(null);
+    this.handoffMessage.set(null);
+    if (!this.confirmed() && this.orderCode()) {
+      // A encomenda foi criada com o método anterior; ao trocar de método, criar uma nova.
+      this.orderCode.set(null);
+      this.clientSecret = null;
+    }
   }
 
   onPromo(event: Event): void {
@@ -478,6 +485,7 @@ export class CheckoutPage {
         card,
         billing_details: {
           name: this.name().trim() || this.auth.user()?.name || undefined,
+          email: this.auth.user()?.email || undefined,
           phone: this.phone().trim(),
         },
       },
@@ -488,7 +496,7 @@ export class CheckoutPage {
   private finishStripeConfirmation(result: Awaited<ReturnType<Stripe['confirmCardPayment']>>): void {
     if (result.error) {
       this.stripeStatus.set(null);
-      throw new Error(result.error.message || 'O pagamento com cartão falhou.');
+      throw new Error(stripeErrorMessage(result.error, 'O pagamento com cartão falhou. Tenta novamente.'));
     }
     const status = result.paymentIntent?.status;
     if (status === 'requires_action') {

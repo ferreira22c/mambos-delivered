@@ -11,7 +11,7 @@ import { AuthService } from '../services/auth.service';
 import { LocationService } from '../services/location.service';
 import { ToastService } from '../services/toast.service';
 import { UiService } from '../services/ui.service';
-import { cardBrandLabel, cardExpiry, formatKz, unwrapArray } from '../utils';
+import { cardBrandLabel, cardExpiry, formatKz, stripeErrorMessage, unwrapArray } from '../utils';
 
 interface SavedAddress {
   id: string;
@@ -532,7 +532,7 @@ export class ProfilePage {
         },
       });
       if (result.error) {
-        this.cardError.set(result.error.message || 'Não foi possível guardar o cartão.');
+        this.cardError.set(stripeErrorMessage(result.error, 'Não foi possível guardar o cartão. Tenta novamente.'));
         return;
       }
       const status = result.setupIntent?.status;
@@ -622,7 +622,7 @@ export class ProfilePage {
     });
     card.mount(container);
     card.on('change', (event) => {
-      if (event.error?.message) this.topupError.set(event.error.message);
+      if (event.error) this.topupError.set(stripeErrorMessage(event.error, event.error.message));
     });
     card.on('focus', () => this.topupFocused.set(true));
     card.on('blur', () => this.topupFocused.set(false));
@@ -718,7 +718,7 @@ export class ProfilePage {
             },
           });
       if (result.error) {
-        this.topupError.set(result.error.message || 'Não foi possível concluir o pagamento.');
+        this.topupError.set(stripeErrorMessage(result.error, 'Não foi possível concluir o pagamento. Tenta novamente com outro cartão.'));
         return;
       }
       const paymentIntentId = result.paymentIntent?.id || intent.paymentIntentId;

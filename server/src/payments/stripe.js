@@ -60,6 +60,49 @@ function threeDsMode() {
     : 'automatic';
 }
 
+/* Proteção contra rajadas de pagamentos recusados/bloqueados (card testing).
+ * Depois de N falhas do mesmo utilizador numa janela curta, novas tentativas são
+ * travadas temporariamente para não alimentar o modelo de risco da conta Stripe. */
+const FAILED_PAYMENT_WINDOW_MS = 15 * 60 * 1000;
+const FAILED_PAYMENT_MAX = Math.max(1, Number(process.env.STRIPE_FAILED_PAYMENT_MAX || 3));
+const failedPaymentAttempts = new Map(); // userId -> [{ at, intentId }]
+
+function activeFailedPayments(userId) {
+  if (!userId) return [];
+  const now = Date.now();
+  const list = (failedPaymentAttempts.get(userId) || []).filter((a) => now - a.at < FAILED_PAYMENT_WINDOW_MS);
+  if (list.length) failedPaymentAttempts.set(userId, list);
+  else failedPaymentAttempts.delete(userId);
+  return list;
+}
+
+function noteFailedPayment(userId, intentId) {
+  if (!userId) return;
+  const list = activeFailedPayments(userId);
+  if (intentId && list.some((a) => a.intentId === intentId)) return;
+  list.push({ at: Date.now(), intentId: intentId || null });
+  failedPaymentAttempts.set(userId, list);
+}
+
+function clearFailedPayments(userId) {
+  if (userId) failedPaymentAttempts.delete(userId);
+}
+
+function assertNotThrottled(userId) {
+  if (activeFailedPayments(userId).length >= FAILED_PAYMENT_MAX) {
+    throw new HttpError(
+      429,
+      'Demasiadas tentativas de pagamento recusadas. Aguarda alguns minutos e tenta com outro cartão ou usa Multicaixa Express, a Carteira Mambos ou dinheiro na entrega.',
+      'TOO_MANY_FAILED_PAYMENTS'
+    );
+  }
+}
+
+/** Apenas para testes: limpa o contador de falhas em memória. */
+export function resetStripeRiskThrottleForTests() {
+  failedPaymentAttempts.clear();
+}
+
 function requireStripeClient() {
   const stripe = getStripe();
   if (!stripe) {
@@ -159,6 +202,7 @@ stripeRouter.get('/stripe/cards', requireAuth, asyncHandler(async (req, res) => 
 /** POST /api/payments/stripe/cards/setup-intent — inicia a vinculação de um cartão à conta. */
 stripeRouter.post('/stripe/cards/setup-intent', requireAuth, asyncHandler(async (req, res) => {
   const stripe = requireStripeClient();
+  assertNotThrottled(req.user.id);
   const customer = await getOrCreateStripeCustomer(stripe, req.user);
   let setupIntent;
   try {
@@ -231,6 +275,7 @@ function verifiedWalletTopup(intent) {
 /** POST /api/payments/stripe/wallet/topup-intent — PaymentIntent para carregar a Carteira Mambos. */
 stripeRouter.post('/stripe/wallet/topup-intent', requireAuth, asyncHandler(async (req, res) => {
   const stripe = requireStripeClient();
+  assertNotThrottled(req.user.id);
   const amountKz = assertIntegerAmount(req.body?.amount, 'amount', { min: WALLET_TOPUP_MIN_KZ, max: WALLET_TOPUP_MAX_KZ });
   const savedPaymentMethodId = req.body?.savedPaymentMethodId
     ? String(req.body.savedPaymentMethodId).trim()
@@ -319,6 +364,7 @@ stripeRouter.post('/stripe/wallet/topup-confirm', requireAuth, asyncHandler(asyn
       return res.json({ ok: false, pending: true, status: intent.status, balance });
     }
     if (intent.status === 'canceled' || intent.status === 'requires_payment_method') {
+      noteFailedPayment(req.user.id, intent.id);
       throw new HttpError(409, 'O pagamento não foi concluído. Tenta novamente com outro cartão.', 'TOPUP_NOT_PAID');
     }
     return res.json({ ok: false, pending: true, status: intent.status, balance });
@@ -330,6 +376,7 @@ stripeRouter.post('/stripe/wallet/topup-confirm', requireAuth, asyncHandler(asyn
     throw new HttpError(409, 'O valor recebido não corresponde à recarga pedida. Contacta o suporte.', 'TOPUP_MISMATCH');
   }
 
+  clearFailedPayments(req.user.id);
   const result = withTransaction(() => creditWalletTopupTx(req.user.id, verified.amountKz, verified.paymentIntentId));
   res.json({ ok: true, credited: result.credited, balance: result.balance, amountKz: verified.amountKz });
 }));
@@ -337,6 +384,7 @@ stripeRouter.post('/stripe/wallet/topup-confirm', requireAuth, asyncHandler(asyn
 /** POST /api/payments/stripe/intent — cria PaymentIntent para uma encomenda. */
 stripeRouter.post('/stripe/intent', optionalAuth, asyncHandler(async (req, res) => {
   const stripe = requireStripeClient();
+  if (req.user) assertNotThrottled(req.user.id);
   const code = String(req.body?.orderCode || '').trim().toUpperCase();
   if (!code) throw new HttpError(400, 'orderCode é obrigatório');
   const savedPaymentMethodId = req.body?.savedPaymentMethodId
@@ -382,7 +430,7 @@ stripeRouter.post('/stripe/intent', optionalAuth, asyncHandler(async (req, res) 
     currency: 'aoa',
     automatic_payment_methods: { enabled: true },
     payment_method_options: { card: { request_three_d_secure: threeDsMode() } },
-    metadata: { orderCode: order.code, orderId: order.id }
+    metadata: { orderCode: order.code, orderId: order.id, ...(req.user ? { userId: req.user.id } : {}) }
   };
   if (user?.email) intentParams.receipt_email = user.email;
   if (savedCard) {
@@ -483,12 +531,14 @@ stripeWebhookRouter.post('/', asyncHandler(async (req, res) => {
           console.error('[stripe/webhook] recarga de carteira inválida ou com valores divergentes:', obj.id);
           return { matched: false, walletTopup: false };
         }
+        clearFailedPayments(topup.userId);
         const result = creditWalletTopupTx(topup.userId, topup.amountKz, topup.paymentIntentId);
         console.log(`[stripe/webhook] recarga de carteira ${result.credited ? 'creditada' : 'já creditada'}: ${topup.amountKz} Kz (${topup.userId})`);
         return { matched: true, walletTopup: true, credited: result.credited };
       }
       const order = findOrderForIntent(obj);
       if (!order) { console.warn('[stripe/webhook] encomenda não encontrada para intent', obj.id); return { matched: false }; }
+      if (obj.metadata?.userId) clearFailedPayments(obj.metadata.userId);
       const payment = getPaymentByOrder(order.id);
       db.prepare(`
         UPDATE orders SET payment_status = 'paid',
@@ -504,11 +554,13 @@ stripeWebhookRouter.post('/', asyncHandler(async (req, res) => {
 
     if (event.type === 'payment_intent.payment_failed') {
       if (obj.metadata?.purpose === WALLET_TOPUP_PURPOSE) {
+        noteFailedPayment(String(obj.metadata?.userId || ''), obj.id);
         console.warn('[stripe/webhook] recarga de carteira falhou:', obj.id);
         return { matched: true, walletTopup: true, failed: true };
       }
       const order = findOrderForIntent(obj);
       if (!order) { console.warn('[stripe/webhook] encomenda não encontrada para intent falhada', obj.id); return { matched: false }; }
+      noteFailedPayment(String(obj.metadata?.userId || ''), obj.id);
       db.prepare("UPDATE orders SET payment_status = 'failed', updated_at = ? WHERE id = ?").run(nowIso(), order.id);
       const payment = getPaymentByOrder(order.id);
       if (payment) updatePaymentStatus(payment.id, 'failed', obj.id);

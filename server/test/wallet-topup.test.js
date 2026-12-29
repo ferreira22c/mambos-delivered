@@ -15,7 +15,7 @@ delete process.env.STRIPE_CONNECT_ENABLED;
 
 const { app } = await import('../src/index.js');
 const { db, closeDb, getUserById } = await import('../src/db.js');
-const { setStripeClientForTests } = await import('../src/payments/stripe.js');
+const { setStripeClientForTests, resetStripeRiskThrottleForTests } = await import('../src/payments/stripe.js');
 
 let server;
 let baseUrl;
@@ -405,4 +405,64 @@ test('recarga: webhook assinado credita uma vez, é idempotente e não aceita va
   assert.equal(txs.body.length, 1);
   assert.equal(txs.body[0].amount, 3000);
   assert.equal(txs.body[0].orderCode, 'pi_wallethook1');
+});
+
+test('recarga: bloqueia novas tentativas após 3 falhas seguidas (proteção contra card testing)', async () => {
+  resetStripeRiskThrottleForTests();
+  const reg = await api('/api/auth/register', {
+    method: 'POST', body: { name: 'Cliente Rajada', email: 'rajada@exemplo.ao', password: 'password123' }
+  });
+  assert.equal(reg.status, 201);
+  const token = reg.body.token;
+  const userId = reg.body.user.id;
+
+  for (let i = 1; i <= 3; i++) {
+    const failedIntent = {
+      id: `pi_rajada${i}`, object: 'payment_intent', status: 'requires_payment_method',
+      amount: 50000, currency: 'aoa',
+      metadata: { purpose: 'wallet_topup', userId, topupAmountKz: '500' }
+    };
+    const evt = await postWebhook({
+      id: `evt_rajada_${i}`, object: 'event', type: 'payment_intent.payment_failed', data: { object: failedIntent }
+    });
+    assert.equal(evt.status, 200);
+    assert.equal(evt.body.failed, true);
+  }
+
+  // Outro evento do mesmo PaymentIntent não conta como falha adicional.
+  const sameIntent = await postWebhook({
+    id: 'evt_rajada_dup', object: 'event', type: 'payment_intent.payment_failed',
+    data: { object: { id: 'pi_rajada1', object: 'payment_intent', status: 'requires_payment_method', metadata: { purpose: 'wallet_topup', userId, topupAmountKz: '500' } } }
+  });
+  assert.equal(sameIntent.status, 200);
+
+  calls.length = 0;
+  const blocked = await api('/api/payments/stripe/wallet/topup-intent', {
+    method: 'POST', token, body: { amount: 500 }
+  });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.code, 'TOO_MANY_FAILED_PAYMENTS');
+  assert.equal(calls.filter((c) => c.op === 'paymentIntents.create').length, 0, 'não cria novo PaymentIntent quando bloqueado');
+
+  const blockedCard = await api('/api/payments/stripe/cards/setup-intent', { method: 'POST', token });
+  assert.equal(blockedCard.status, 429);
+  assert.equal(blockedCard.body.code, 'TOO_MANY_FAILED_PAYMENTS');
+
+  // Um pagamento bem-sucedido limpa o bloqueio.
+  const paidIntent = {
+    id: 'pi_rajadaok', object: 'payment_intent', status: 'succeeded',
+    amount: 50000, amount_received: 50000, currency: 'aoa',
+    metadata: { purpose: 'wallet_topup', userId, topupAmountKz: '500' }
+  };
+  const okEvt = await postWebhook({
+    id: 'evt_rajada_ok', object: 'event', type: 'payment_intent.succeeded', data: { object: paidIntent }
+  });
+  assert.equal(okEvt.status, 200);
+  assert.equal(okEvt.body.credited, true);
+
+  const after = await api('/api/payments/stripe/wallet/topup-intent', {
+    method: 'POST', token, body: { amount: 500 }
+  });
+  assert.equal(after.status, 200);
+  assert.match(after.body.paymentIntentId, /^pi_wallet\d+$/);
 });

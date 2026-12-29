@@ -104,3 +104,48 @@ export function unwrapObject<T>(res: unknown, ...keys: string[]): T {
   }
   return res as T;
 }
+
+/**
+ * Traduz os erros do Stripe.js (cartão, 3DS, bloqueio de risco) para pt-AO com orientação útil.
+ * `fallback` cobre mensagens de validação do próprio Card Element enquanto o cliente escreve.
+ */
+export function stripeErrorMessage(error: unknown, fallback = 'Não foi possível concluir o pagamento com cartão. Tenta novamente.'): string {
+  const e = (error || {}) as { code?: string; decline_code?: string; type?: string; message?: string };
+  const code = String(e.code || '').toLowerCase();
+  const decline = String(e.decline_code || '').toLowerCase();
+
+  if (decline === 'insufficient_funds') {
+    return 'Saldo insuficiente no cartão. Tenta com outro cartão ou usa Multicaixa Express, a Carteira Mambos ou dinheiro na entrega.';
+  }
+  if (decline === 'expired_card' || code === 'expired_card') {
+    return 'O cartão está expirado. Usa outro cartão.';
+  }
+  if (decline === 'incorrect_cvc' || code === 'incorrect_cvc') {
+    return 'O código CVC está incorreto. Confirma os 3 dígitos no verso do cartão.';
+  }
+  if (decline === 'card_velocity_exceeded') {
+    return 'Demasiadas tentativas com este cartão. Aguarda alguns minutos ou usa outro cartão.';
+  }
+  if (
+    code === 'card_declined' || code === 'generic_decline' ||
+    ['generic_decline', 'do_not_honor', 'lost_card', 'stolen_card', 'fraudulent', 'pickup_card', 'restricted_card', 'security_violation'].includes(decline)
+  ) {
+    return 'O pagamento foi recusado pelo banco ou pelo bloqueio de segurança da Stripe. Não voltes a tentar com o mesmo cartão: usa outro cartão, Multicaixa Express, a Carteira Mambos ou dinheiro na entrega.';
+  }
+  if (code === 'incorrect_number' || code === 'invalid_number') {
+    return 'Número do cartão inválido. Confirma os 16 dígitos.';
+  }
+  if (code === 'invalid_expiry_month' || code === 'invalid_expiry_year') {
+    return 'Validade do cartão inválida. Confirma o mês e o ano.';
+  }
+  if (code === 'invalid_cvc') {
+    return 'Código CVC inválido. Confirma os 3 dígitos no verso do cartão.';
+  }
+  if (code === 'authentication_required' || code === 'payment_intent_authentication_failure' || code === 'setup_intent_authentication_failure') {
+    return 'O banco não confirmou a autenticação (3D Secure). Tenta novamente ou usa outro cartão.';
+  }
+  if (code === 'processing_error') {
+    return 'Erro temporário ao processar o cartão. Tenta novamente dentro de momentos.';
+  }
+  return fallback;
+}
