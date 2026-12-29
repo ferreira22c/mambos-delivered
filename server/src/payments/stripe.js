@@ -98,9 +98,30 @@ function assertNotThrottled(userId) {
   }
 }
 
-/** Apenas para testes: limpa o contador de falhas em memória. */
+/* Limite de criação de SetupIntents por utilizador: o falhanço do 3DS acontece no
+ * browser (Stripe.js), por isso contamos as criações para travar rajadas de cartões. */
+const SETUP_INTENT_WINDOW_MS = 15 * 60 * 1000;
+const SETUP_INTENT_MAX = Math.max(1, Number(process.env.STRIPE_SETUP_INTENT_MAX || 5));
+const setupIntentCreations = new Map(); // userId -> [timestamps]
+
+function assertSetupIntentAllowed(userId) {
+  const now = Date.now();
+  const list = (setupIntentCreations.get(userId) || []).filter((t) => now - t < SETUP_INTENT_WINDOW_MS);
+  if (list.length >= SETUP_INTENT_MAX) {
+    throw new HttpError(
+      429,
+      'Demasiadas tentativas de adicionar cartão. Aguarda alguns minutos e tenta novamente.',
+      'TOO_MANY_CARD_ATTEMPTS'
+    );
+  }
+  list.push(now);
+  setupIntentCreations.set(userId, list);
+}
+
+/** Apenas para testes: limpa os contadores em memória. */
 export function resetStripeRiskThrottleForTests() {
   failedPaymentAttempts.clear();
+  setupIntentCreations.clear();
 }
 
 function requireStripeClient() {
@@ -203,6 +224,7 @@ stripeRouter.get('/stripe/cards', requireAuth, asyncHandler(async (req, res) => 
 stripeRouter.post('/stripe/cards/setup-intent', requireAuth, asyncHandler(async (req, res) => {
   const stripe = requireStripeClient();
   assertNotThrottled(req.user.id);
+  assertSetupIntentAllowed(req.user.id);
   const customer = await getOrCreateStripeCustomer(stripe, req.user);
   let setupIntent;
   try {

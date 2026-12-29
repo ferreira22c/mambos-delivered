@@ -81,6 +81,12 @@ const fakeStripe = {
       return intent;
     }
   },
+  setupIntents: {
+    async create(params) {
+      calls.push({ op: 'setupIntents.create', params });
+      return { id: `seti_test_${++sequence}`, client_secret: `seti_test_${sequence}_secret_x` };
+    }
+  },
   webhooks: {
     constructEvent(payload, signature, secret) {
       return realStripeForWebhooks.webhooks.constructEvent(payload, signature, secret);
@@ -465,4 +471,14 @@ test('recarga: bloqueia novas tentativas após 3 falhas seguidas (proteção con
   });
   assert.equal(after.status, 200);
   assert.match(after.body.paymentIntentId, /^pi_wallet\d+$/);
+
+  // Criação de SetupIntents (guardar cartão) também é limitada por utilizador: máx. 5 em 15 min.
+  resetStripeRiskThrottleForTests();
+  for (let i = 1; i <= 5; i++) {
+    const si = await api('/api/payments/stripe/cards/setup-intent', { method: 'POST', token });
+    assert.equal(si.status, 200, `SetupIntent ${i} deve ser permitido`);
+  }
+  const sixth = await api('/api/payments/stripe/cards/setup-intent', { method: 'POST', token });
+  assert.equal(sixth.status, 429);
+  assert.equal(sixth.body.code, 'TOO_MANY_CARD_ATTEMPTS');
 });
